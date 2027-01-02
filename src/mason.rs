@@ -136,6 +136,9 @@ impl Manager {
         Ok(())
     }
 
+    pub fn busy(&self) -> bool {
+        self.active.is_some() || !self.pending.is_empty()
+    }
     pub fn tools(&self) -> &[Tool] {
         &self.tools
     }

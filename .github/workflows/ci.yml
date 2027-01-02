@@ -14,6 +14,8 @@ jobs:
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
       - uses: dtolnay/rust-toolchain@stable
         with:
           components: rustfmt, clippy
@@ -21,7 +23,9 @@ jobs:
         run: cargo fmt --check
       - name: Clippy
         run: cargo clippy --all-targets -- -D warnings
-      - name: Test
+      - name: Test and check Core Extra versions against the base commit
+        env:
+          VIMACS_PLUGIN_BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
         run: cargo test --all-targets
       - name: Check
         run: cargo check --all-targets

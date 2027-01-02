@@ -28,7 +28,9 @@ pub struct MasonPlugin {
 
 impl MasonPlugin {
     pub fn new(runtime: LuaRuntime) -> mlua::Result<Self> {
-        runtime.table("mason")?;
+        if runtime.enabled("mason") {
+            runtime.table("mason")?;
+        }
         Ok(Self { runtime })
     }
 
@@ -54,6 +56,9 @@ impl MasonPlugin {
     }
 
     pub fn tools(&self) -> mlua::Result<Vec<Tool>> {
+        if !self.runtime.enabled("mason") {
+            return Ok(Vec::new());
+        }
         Self::tools_from_table(&self.table()?)
     }
 

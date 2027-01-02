@@ -77,7 +77,14 @@ local function register(registry, key, entry)
     if previous.owner ~= owner then layers[#layers + 1] = previous end
   end
   layers[#layers + 1] = entry
-  table.sort(layers, function(a, b) return a.priority < b.priority end)
+  -- Enabling an Extra later must respect init.lua overrides just like startup.
+  local function is_extra(who)
+    return who=="vimacs.org_loader" or (r._extras and r._extras[who:match("^vimacs%.(.+)$")]) or false
+  end
+  table.sort(layers, function(a, b)
+    if is_extra(a.owner) ~= is_extra(b.owner) then return is_extra(a.owner) end
+    return a.priority < b.priority
+  end)
   registry[key] = layers
 end
 
@@ -459,6 +466,19 @@ function r._with_owner(who, callback, ...)
   return table.unpack(result, 2, result.n)
 end
 
+-- Retain setup options across live toggles. A disabled module accepts only
+-- configuration, so existing init.lua files can still configure other plugins.
+local function remember(feature,opts)
+  r.state.extra_options=r.state.extra_options or {}
+  r.state.extra_options[feature]=opts
+end
+function r._inactive(feature)
+  return {setup=function(opts)
+    assert(type(opts)=="table",feature.." disabled · :plugins enable "..feature)
+    remember(feature,opts)
+  end}
+end
+
 -- Wrap ordinary Lua searchers too, so a user module loaded with require has
 -- the same ownership and reload behavior as the bundled preload modules.
 for index, searcher in ipairs(package.searchers) do
@@ -470,13 +490,22 @@ for index, searcher in ipairs(package.searchers) do
         local loaded = table.pack(r._with_owner(name, invoke, loader, ...))
         local module = loaded[1]
         if type(module) == "table" then
+          local feature=name:match("^vimacs%.(.+)$")
+          local extra=feature and r._extras[feature] and not r._disabled[feature]
           for key, callback in pairs(module) do
             if type(callback) == "function" then
               module[key] = function(...)
+                if extra and key=="setup" and type((...))=="table" then
+                  local values=table.pack(r._with_owner(name, invoke, callback, ...))
+                  remember(feature,(...))
+                  return table.unpack(values,1,values.n)
+                end
                 return r._with_owner(name, invoke, callback, ...)
               end
             end
           end
+          local opts=extra and r.state.extra_options and r.state.extra_options[feature]
+          if opts and module.setup then module.setup(opts) end
         end
         return table.unpack(loaded, 1, loaded.n)
       end
@@ -518,6 +547,7 @@ end
 -- Registrations use copy-on-write layers. Restore the original maps by
 -- identity so that nested savepoints and existing closures remain valid.
 local function snapshot()
+  local disabled=r._disabled
   local restore_state = checkpoint_state()
   local loaded = copy(package.loaded)
   local c, m, h, o = commands, mappings, hooks, options
@@ -525,6 +555,7 @@ local function snapshot()
   local priority = next_priority
   return function()
     restore_state()
+    r._disabled=disabled
     for key in pairs(package.loaded) do package.loaded[key] = nil end
     for key, value in pairs(loaded) do package.loaded[key] = value end
     commands, mappings, hooks, options = c, m, h, o
@@ -564,6 +595,14 @@ finish = function(result, checkpoint, mark)
   if changed and r._preflight then
     local ok, err = pcall(r._preflight, actions)
     if not ok then result = table.pack(false, err) end
+  end
+  if changed and result[1] then
+    for _,item in ipairs(journal) do
+      if item.persist then
+        local ok,err=pcall(item.persist)
+        if not ok then result=table.pack(false,err); break end
+      end
+    end
   end
   if not result[1] then
     for i = #journal, mark+1, -1 do
@@ -644,14 +683,44 @@ local function transaction(owners, callback)
   return finish(result, checkpoint, mark)
 end
 
+-- Update an entire bundled profile under the same rollback boundary as reload.
+function r._profile(disabled, order, persist)
+  local owners,load={},{}
+  for _,name in ipairs(order) do
+    if (disabled[name] == true) ~= (r._disabled[name] == true) then
+      local module="vimacs."..name
+      owners[#owners+1]=module
+      if name=="org" then
+        module="vimacs.org_loader"
+        owners[#owners+1]=module
+      end
+      if not disabled[name] then load[#load+1]=module end
+    end
+  end
+  transaction(owners,function()
+    r._disabled=disabled
+    for _,name in ipairs(owners) do package.loaded[name]=nil end
+    for _,name in ipairs(load) do require(name) end
+    if not disabled.org and not package.loaded["vimacs.org"] then
+      for _,b in ipairs(r.buffer.list()) do
+        if b.path and b.path:lower():match("%.org$") then require("vimacs.org");break end
+      end
+    end
+    journal[#journal+1]={persist=persist}
+  end)
+end
+
 function r._load_module(name, reload)
-  local bundled = { folds=true, org=true, gitsigns = true, tree = true, toggleterm = true, lsp = true, mason = true, defaults = true }
+  local bundled = { markdown=true, org_loader=true, folds=true, org=true, gitsigns = true, tree = true, toggleterm = true, lsp = true, mason = true, defaults = true }
   if bundled[name] then name = "vimacs." .. name end
+  local feature=name:match("^vimacs%.(.+)$")
+  if feature=="org_loader" then feature="org" end
+  if feature and r._disabled[feature] then error(feature.." disabled · :plugins enable "..feature) end
   if not reload and package.loaded[name] then return package.loaded[name] end
   local prior = lifecycle[name]
   local targets = { name }
   -- The LSP module may retain the shared Mason module in a local variable.
-  if name == "vimacs.mason" then targets[#targets + 1] = "vimacs.lsp" end
+  if name == "vimacs.mason" and not r._disabled.lsp then targets[#targets + 1] = "vimacs.lsp" end
   return transaction(targets, function()
     if reload then for _, target in ipairs(targets) do package.loaded[target] = nil end end
     local result = require(name)
@@ -679,6 +748,7 @@ function r._eval(source)
 end
 
 r.plugins = {}
+function r.plugins.enabled(name) return r._extras[name] == true and not r._disabled[name] end
 function r.plugins.load(name) return r._host_load(name, false) end
 function r.plugins.reload(name) return r._host_load(name, true) end
 function r.plugins.list()
@@ -849,7 +919,8 @@ function r.ui.picker(opts,callback)
   for _,line in ipairs(opts.lines) do assert(type(line)=="string","expected a string") end
   local items=copy(opts.lines)
   return view(opts,"center",function(data)
-    if data.index or data.key then callback(items[data.index],data.index,data) end
+    if data.index or data.key then callback(items[data.index],data.index,data)
+    elseif opts.on_cancel then opts.on_cancel() end
   end)
 end
 

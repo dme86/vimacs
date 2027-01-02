@@ -41,6 +41,7 @@ mod plugin_ui;
 mod plugins;
 mod popup_terminal;
 mod popups;
+mod profiles;
 mod search;
 mod substitute;
 mod syntax;
@@ -301,6 +302,7 @@ struct Editor {
     buffer_picker: Option<BufferPicker>,
     mason_picker: Option<BufferPicker>,
     plugin_picker: Option<BufferPicker>,
+    catalog_only: bool,
     hover_popup: Option<String>,
     help: help::State,
     completion_menu: Option<CompletionMenu>,
@@ -380,6 +382,7 @@ impl Editor {
             buffer_picker: None,
             mason_picker: None,
             plugin_picker: None,
+            catalog_only: false,
             hover_popup: None,
             markdown: markdown::Preview::default(),
             bufferline: false,
@@ -2460,7 +2463,10 @@ impl Editor {
             ),
             ("agenda", "today week all"),
             ("terminal", "safe default top bottom left right float"),
-            ("plugins", "add check install remove sync update"),
+            (
+                "plugins",
+                "catalog enable disable help add check install remove sync update",
+            ),
             ("gitsigns", "on off toggle index head refresh next prev"),
             ("cursor", "blink interval timeout reset"),
             ("cursor blink", "on off terminal"),
@@ -4444,8 +4450,19 @@ fn main() -> io::Result<()> {
     };
     let _terminal = TerminalGuard::enter()?;
     let mut stdout = io::stdout();
-    let mut editor = Editor::new(doc);
+    let config = lua_runtime::default_config_dir();
+    let first = profiles::first_run(&config);
+    let mut editor = if first {
+        let runtime = LuaRuntime::start(&env::current_dir()?, config, true)
+            .map_err(|e| io::Error::other(e.to_string()))?;
+        Editor::with_runtime(doc, runtime)
+    } else {
+        Editor::new(doc)
+    };
     editor.load_lua_config();
+    if first {
+        editor.command("setup first-run");
+    }
     let mut check = update::start();
     while editor.running {
         if let Some(rx) = &check {
@@ -6072,9 +6089,9 @@ mod tests {
         assert_eq!(
             view.matches
                 .iter()
-                .filter(|s| s.contains("bundled"))
+                .filter(|s| s.contains("core extra"))
                 .count(),
-            6
+            7
         );
         press_chars(&mut editor, "mason");
         press(&mut editor, KeyCode::Enter);

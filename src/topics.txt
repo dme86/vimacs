@@ -65,6 +65,35 @@ Use :mason to manage language servers. :diagnostics lists problems.
 On a function, press F1 for available actions or gd to jump to its definition.
 :signature shows function parameters. :popup configures suggestions.
 
+Plugin catalog and versions
+:plugins catalog lists only Core Extras, including disabled ones. Space toggles.
+:plugins also lists separate Git installations. Type to filter, Ctrl+L clears.
+v0.1.0 is a plugin version. @abcdef12 identifies a Git commit without a version.
+Core Extras ship with Vimacs. Git updates require restart.
+:plugins check compares versions per entry. v1.0.2 → v1.1.0 means a newer version is ready.
+Ctrl+U updates one Git plugin. Unversioned plugins track branch commits.
+Git entries at the same repository and commit share one cached checkout.
+
+Plugin states
+:plugins opens the list. Type a name, use arrows, then Space to toggle a Core Extra.
+? shows these states in the picker. :plugins help also opens the legend.
+Disabled = included locally, switched off. No plugin keys, commands or hooks.
+Enabled = switched on, waiting for first use. Org waits for .org or :agenda.
+Loaded = plugin code is active. A server or shell may still be stopped.
+Available = registered Git plugin awaiting installation. Enter installs it.
+Installed = Git revision loaded at startup. Update available = newer version or unversioned commit found.
+Restart required = restart Vimacs to use the changed Git installation.
+Space saves immediately. Disabling keeps files and configuration.
+Example: :plugins enable org, then :agenda loads Org. :plugins disable org turns it off.
+
+Setup and profiles
+:setup changes Core Extras. Enter selects. Esc uses Developer on first run, cancels later.
+Essential keeps the core editor. All seven bundled extras are off.
+Developer enables Tree with file finder, GitSigns, ToggleTerm, Mason and LSP.
+Complete adds Markdown and Org. Custom opens :plugins with your current choices.
+LSP enables Mason automatically. Turn LSP off first to disable Mason.
+Git plugins and init.lua are independent of profiles. See :help plugin states.
+
 Plugins and Lua
 :plugins opens the plugin picker. :inspect shows registrations.
 :reload reloads configuration. :reload tree reloads the file tree.

@@ -184,6 +184,10 @@ function vimacs.window.zoom() end
 ---Exchange the focused window with its neighbor, retaining focus.
 function vimacs.window.swap() end
 vimacs.plugins = {}
+---True for a switched-on Core Extra, including one waiting for first use.
+---@param name string Short name such as "org"
+---@return boolean
+function vimacs.plugins.enabled(name) end
 ---@param specs table<string,VimacsPlugin>
 ---@param lock? table<string,string>
 function vimacs.plugins.setup(specs,lock) end
@@ -191,6 +195,16 @@ function vimacs.plugins.inspect() end
 function vimacs.plugins.profile() end
 function vimacs.plugins.reload(name) end
 function vimacs.plugins.load(name) end
+---@class VimacsCoreExtra
+---@field name string
+---@field version string Semantic version without the v prefix
+---@field command string
+---@field entry string
+---@field description string
+
+---Return a fresh copy of the bundled plugin catalog, including disabled extras.
+---@return VimacsCoreExtra[]
+function vimacs.plugins.catalog() end
 function vimacs.plugins.list() end
 function vimacs.plugins.add(spec) end
 function vimacs.plugins.install(name) end

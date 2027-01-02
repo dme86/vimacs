@@ -37,6 +37,10 @@ impl LuaRuntime {
     /// An explicit configuration location also keeps tests independent of the
     /// real user's configuration and environment.
     pub fn with_config_dir(root: &Path, config_dir: PathBuf) -> mlua::Result<Self> {
+        Self::start(root, config_dir, false)
+    }
+
+    pub fn start(root: &Path, config_dir: PathBuf, first: bool) -> mlua::Result<Self> {
         let lua = Lua::new();
         let runtime = Self {
             lua,
@@ -65,7 +69,41 @@ impl LuaRuntime {
         runtime.lua.load(API).set_name("vimacs/api.lua").exec()?;
         runtime.install_loaders()?;
         let mut errors = Vec::new();
-        for name in ["mason", "lsp", "toggleterm", "tree", "gitsigns", "defaults"] {
+        let disabled = crate::profiles::read(runtime.config_dir(), first, &mut errors);
+        runtime.api()?.set(
+            "_disabled",
+            runtime
+                .lua
+                .create_table_from(disabled.iter().map(|name| (name.as_str(), true)))?,
+        )?;
+        runtime.api()?.set(
+            "_extras",
+            runtime
+                .lua
+                .create_table_from(crate::profiles::names().map(|name| (name, true)))?,
+        )?;
+        runtime.api()?.get::<Table>("plugins")?.set(
+            "catalog",
+            runtime.lua.create_function(|lua, ()| {
+                let rows = lua.create_table()?;
+                for (i, item) in crate::profiles::CATALOG.iter().enumerate() {
+                    let row = lua.create_table_from([
+                        ("name", item.name.as_str()),
+                        ("version", item.version.as_str()),
+                        ("entry", item.entry.as_str()),
+                        ("command", item.command.as_str()),
+                        ("description", item.description.as_str()),
+                    ])?;
+                    rows.set(i + 1, row)?;
+                }
+                Ok(rows)
+            })?,
+        )?;
+        for name in crate::profiles::names().chain(["defaults"]) {
+            if disabled.contains(name) {
+                continue;
+            }
+            let name = if name == "org" { "org_loader" } else { name };
             if let Err(error) = runtime.load_module(name, false) {
                 errors.push(format!("{name}: {error}"));
                 let embedded_only: Table = runtime.api()?.get("_embedded_only")?;
@@ -159,12 +197,14 @@ impl LuaRuntime {
             ("toggleterm", include_str!("../plugins/toggleterm.lua")),
             ("tree", include_str!("../plugins/tree.lua")),
             ("folds", include_str!("../lua/folds.lua")),
+            ("markdown", include_str!("../plugins/markdown.lua")),
+            ("org_loader", include_str!("../lua/org_loader.lua")),
             ("org", include_str!("../plugins/org.lua")),
             ("gitsigns", include_str!("../plugins/gitsigns.lua")),
             ("defaults", include_str!("../lua/defaults.lua")),
         ] {
             let mut paths = paths.clone();
-            if matches!(name, "defaults" | "folds") {
+            if matches!(name, "defaults" | "folds" | "org_loader") {
                 paths.pop();
                 paths.push(PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("lua"));
             }
@@ -172,6 +212,15 @@ impl LuaRuntime {
             let registered_name = module_name.clone();
             let loader = self.lua.create_function(move |lua, _: mlua::MultiValue| {
                 let vimacs: Table = lua.globals().get("vimacs")?;
+                let feature = if name == "org_loader" { "org" } else { name };
+                if vimacs.get::<Table>("_disabled")?.get::<bool>(feature)? {
+                    if matches!(name, "tree" | "org" | "toggleterm" | "gitsigns") {
+                        return vimacs.get::<Function>("_inactive")?.call::<Table>(name);
+                    }
+                    return Err(mlua::Error::external(format!(
+                        "{feature} disabled · :plugins enable {feature}"
+                    )));
+                }
                 let embedded_only: Table = vimacs.get("_embedded_only")?;
                 let skip = embedded_only.get::<Option<bool>>(name)?.unwrap_or(false);
                 let found = if skip {
@@ -293,6 +342,23 @@ impl LuaRuntime {
             .get::<Table>("_startup_errors")?
             .sequence_values::<String>()
             .collect()
+    }
+
+    pub fn enabled(&self, name: &str) -> bool {
+        !self
+            .api()
+            .and_then(|a| a.get::<Table>("_disabled"))
+            .and_then(|t| t.get::<bool>(name))
+            .unwrap_or(false)
+    }
+
+    pub fn loaded(&self, name: &str) -> bool {
+        self.lua
+            .globals()
+            .get::<Table>("package")
+            .and_then(|p| p.get::<Table>("loaded"))
+            .and_then(|p| p.contains_key(format!("vimacs.{name}")))
+            .unwrap_or(false)
     }
 
     pub fn table(&self, name: &str) -> mlua::Result<Table> {

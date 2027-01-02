@@ -19,6 +19,11 @@ pub(super) fn hint(name: &str) -> String {
         "org-deadline" | "org-schedule" | "org deadline" | "org schedule" => {
             "Set date · YYYY-MM-DD, today or tomorrow"
         }
+        "setup" => "Choose a bundled plugin profile · offline",
+        "plugins catalog" => "Browse Core Extras and their versions offline",
+        "plugins enable" => "Enable a bundled plugin · NAME",
+        "plugins disable" => "Turn off a bundled plugin without removing it · NAME",
+        "plugins help" | "plugin-help" => "Explain Disabled, Enabled, Loaded and Available",
         "plugins" => "Browse bundled and Git plugins",
         "plugins add" => "Install a trusted plugin · NAME REPO",
         "plugins check" => "Check Git plugins for updates",

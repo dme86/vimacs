@@ -25,7 +25,9 @@ pub struct LspPlugin {
 
 impl LspPlugin {
     pub fn new(runtime: LuaRuntime) -> mlua::Result<Self> {
-        runtime.table("lsp")?;
+        if runtime.enabled("lsp") {
+            runtime.table("lsp")?;
+        }
         let generation = Cell::new(runtime.generation());
         Ok(Self {
             runtime,
@@ -49,6 +51,9 @@ impl LspPlugin {
     }
 
     pub fn server_for(&self, path: &Path, cwd: &Path) -> mlua::Result<Option<ServerConfig>> {
+        if !self.runtime.enabled("lsp") {
+            return Ok(None);
+        }
         let generation = self.runtime.generation();
         if generation != self.generation.get() {
             self.clear_cache();

@@ -60,7 +60,10 @@ shows the sequence so far and the available next keys. Throughout this guide,
 | Scroll documentation / cycle overloads | **Alt+↑/↓** / **Alt+[** and **Alt+]** |
 | Code completion (Insert mode) | Automatic, or **Ctrl+Space**; **↑/↓** choose, **Tab** accept |
 | Language-server manager | **`:mason`** or **`SPC l m`** |
-| Bundled and Git plugins | **`:plugins`** |
+| Choose a Core Extras profile | **`:setup`** |
+| Offline Core Extras catalog and versions | **`:plugins catalog`** |
+| Core Extras and Git plugins | **`:plugins`** |
+| Toggle selected Extra / explain states | **Space** / **?** inside `:plugins` |
 | Select characters / whole lines | **`v` / `V`** (Shift+V), then move the cursor. **`Esc`** cancels |
 | Move selected lines down / up | **`J` / `K`** in either Visual mode, optionally preceded by a count |
 | Markdown in the browser | **`SPC m b`** or **`:md browser`** |

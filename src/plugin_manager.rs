@@ -65,6 +65,10 @@ struct Record {
     spec: Spec,
     #[serde(default)]
     current: Option<String>,
+    #[serde(default)]
+    shared: bool,
+    #[serde(default)]
+    version: Option<String>,
 }
 
 #[derive(Clone, Serialize, Deserialize)]
@@ -84,7 +88,10 @@ impl Default for Manifest {
 
 #[derive(Serialize, Deserialize)]
 struct Snapshot {
-    spec: Spec,
+    #[serde(default)]
+    spec: Option<Spec>,
+    #[serde(default)]
+    repo: Option<String>,
     sha: String,
 }
 
@@ -103,13 +110,20 @@ impl Job {
     }
 }
 
+#[derive(Clone, PartialEq, Eq)]
+struct Candidate {
+    installed: String,
+    sha: String,
+    version: Option<String>,
+}
+
 enum Completed {
     Install {
         name: String,
         result: Result<Promotion, String>,
     },
     Check {
-        available: BTreeMap<String, String>,
+        available: BTreeMap<String, Candidate>,
         checked: Vec<String>,
         errors: Vec<(String, String)>,
     },
@@ -160,7 +174,7 @@ pub struct Manager {
     active: Option<Active>,
     failures: BTreeMap<String, String>,
     check_failures: BTreeMap<String, String>,
-    available: BTreeMap<String, String>,
+    available: BTreeMap<String, Candidate>,
     events: VecDeque<Event>,
     timeout: Duration,
     git: OsString,
@@ -211,8 +225,12 @@ impl Manager {
         let mut active_versions = Vec::new();
         for record in manifest.plugins.values() {
             if let Some(sha) = &record.current {
-                let path = snapshot_path(&root, &record.spec.name, sha);
-                match validate_snapshot(&path, &record.spec, sha, false) {
+                let path = if record.shared {
+                    repository_cache(&root, &record.spec.repo).join(sha)
+                } else {
+                    root.join("packages").join(&record.spec.name).join(sha)
+                };
+                match validate_snapshot(&path, &record.spec, sha, record.shared, false) {
                     Ok(()) => active_versions.push(Installed {
                         name: record.spec.name.clone(),
                         root: path,
@@ -268,7 +286,7 @@ impl Manager {
                 record
                     .current
                     .as_ref()
-                    .is_some_and(|current| current != sha)
+                    .is_some_and(|current| current == &sha.installed)
             })
         });
         Ok(())
@@ -296,12 +314,23 @@ impl Manager {
                 Record {
                     spec: spec.clone(),
                     current: None,
+                    shared: false,
+                    version: None,
                 },
             );
             Ok(true)
         })?;
         self.manifest = manifest;
         self.enqueue(&spec.name, false)
+    }
+
+    pub fn revision(&self, name: &str) -> Option<String> {
+        let record = self.manifest.plugins.get(name)?;
+        let sha = record.current.as_ref()?;
+        Some(match &record.version {
+            Some(version) => format!("v{version}"),
+            None => format!("@{}", &sha[..8]),
+        })
     }
 
     pub fn remove(&mut self, name: &str) -> Result<String, String> {
@@ -436,8 +465,11 @@ impl Manager {
                     "queued".into()
                 } else if let Some(error) = self.failures.get(name) {
                     format!("failed: {error}")
-                } else if self.available.contains_key(name) {
-                    "update available".into()
+                } else if let Some(next) = self.available.get(name) {
+                    match &next.version {
+                        Some(v) => format!("→ v{v}"),
+                        None => "update available".into(),
+                    }
                 } else if let Some(sha) = &record.current {
                     let restart = !self
                         .active_versions
@@ -509,7 +541,7 @@ impl Manager {
                                 record
                                     .current
                                     .as_ref()
-                                    .is_some_and(|current| current != &sha)
+                                    .is_some_and(|current| current == &sha.installed)
                             }) {
                                 self.available.insert(name, sha);
                             }
@@ -709,6 +741,7 @@ fn read_manifest(root: &Path) -> Result<Manifest, String> {
     for (name, record) in &manifest.plugins {
         if *name != record.spec.name
             || normalize_spec(record.spec.clone())? != record.spec
+            || record.version.as_deref().is_some_and(|v| !valid_version(v))
             || record.current.as_ref().is_some_and(|sha| !valid_sha(sha))
         {
             return Err("Invalid plugin record in manifest".into());
@@ -828,8 +861,139 @@ fn write_manifest(root: &Path, manifest: &Manifest) -> Result<(), String> {
     result.map_err(|error| error.to_string())
 }
 
-fn snapshot_path(root: &Path, name: &str, sha: &str) -> PathBuf {
-    root.join("packages").join(name).join(sha)
+// A commit can be shared across branches, never across repository identities.
+// The dot prefix cannot collide with a legacy plugin name.
+fn repository_cache(root: &Path, repo: &str) -> PathBuf {
+    use sha2::{Digest, Sha256};
+    root.join("packages")
+        .join(format!(".repo-{:x}", Sha256::digest(repo.as_bytes())))
+}
+
+fn valid_version(v: &str) -> bool {
+    v.len() <= 64 && semver::Version::parse(v).is_ok()
+}
+
+// Metadata is optional for third-party repositories. Never execute it.
+fn catalog_version(root: &Path, entry: &str) -> Option<String> {
+    let dir = root.join("plugins");
+    if !fs::symlink_metadata(&dir).ok()?.is_dir() {
+        return None;
+    }
+    let bytes = read_bounded(&dir.join("catalog.json"), 128 * 1024).ok()?;
+    parse_catalog(&bytes).ok()?.remove(entry)
+}
+
+type Versions = BTreeMap<String, String>;
+fn parse_catalog(bytes: &[u8]) -> Result<Versions, String> {
+    #[derive(Deserialize)]
+    struct Item {
+        entry: String,
+        version: String,
+    }
+    if bytes.len() > 128 * 1024 {
+        return Err("Plugin catalog too large".into());
+    }
+    let items: Vec<Item> =
+        serde_json::from_slice(bytes).map_err(|e| format!("Invalid plugin catalog: {e}"))?;
+    let mut versions = Versions::new();
+    for item in items {
+        versions
+            .entry(item.entry)
+            .and_modify(|v| v.clear())
+            .or_insert(item.version);
+    }
+    versions.retain(|_, v| valid_version(v));
+    Ok(versions)
+}
+
+fn newer(current: &str, candidate: Option<&str>) -> Result<bool, String> {
+    let next = candidate.ok_or("Missing, duplicate or invalid version for plugin entry")?;
+    let parse = |v: &str| semver::Version::parse(v).map_err(|e| e.to_string());
+    Ok(parse(next)?.cmp_precedence(&parse(current)?).is_gt())
+}
+
+// Read only data at the exact commit returned by ls-remote. No checkout or Lua execution.
+fn remote_catalog(
+    spec: &Spec,
+    sha: &str,
+    git: &OsString,
+    timeout: Duration,
+    cancel: &Cancellation,
+) -> Result<Versions, String> {
+    let workspace = Temporary::new(&env::temp_dir(), "plugin-catalog")?;
+    let dir = &workspace.path;
+    let repo = spec.repo.as_str();
+    if let Some(path) = repo.strip_prefix("https://github.com/") {
+        let path = path.trim_end_matches('/').trim_end_matches(".git");
+        if path.split('/').count() == 2
+            && path.split('/').all(|part| {
+                !matches!(part, "" | "." | "..")
+                    && part
+                        .bytes()
+                        .all(|c| c.is_ascii_alphanumeric() || b"._-".contains(&c))
+            })
+        {
+            let url =
+                format!("https://raw.githubusercontent.com/{path}/{sha}/plugins/catalog.json");
+            if let Ok(out) = run_process(
+                Command::new("curl").current_dir(dir).args([
+                    "-q",
+                    "--silent",
+                    "--fail",
+                    "--max-filesize",
+                    "131072",
+                    "--proto",
+                    "=https",
+                    &url,
+                ]),
+                dir,
+                timeout,
+                cancel,
+            ) {
+                if out.status.success() {
+                    return parse_catalog(out.stdout.as_bytes());
+                }
+            }
+        }
+    }
+    let source = if Path::new(repo).is_absolute() {
+        PathBuf::from(repo)
+    } else {
+        // Git credentials also work for private hosts. Servers without filtering
+        // may send the full shallow snapshot, which is discarded after the check.
+        let source = dir.join("source");
+        git_output(
+            git_command(git)
+                .current_dir(dir)
+                .args([
+                    "clone",
+                    "--no-checkout",
+                    "--no-local",
+                    "--depth",
+                    "1",
+                    "--filter=blob:none",
+                    "--single-branch",
+                    "--branch",
+                    &spec.branch,
+                    "--",
+                    repo,
+                ])
+                .arg(&source),
+            dir,
+            timeout,
+            cancel,
+        )?;
+        source
+    };
+    let text = git_output(
+        git_command(git)
+            .current_dir(source)
+            .args(["show", &format!("{sha}:plugins/catalog.json")]),
+        dir,
+        timeout,
+        cancel,
+    )?;
+    parse_catalog(text.as_bytes())
 }
 
 fn entry_source(root: &Path, entry: &str) -> Result<String, String> {
@@ -872,7 +1036,13 @@ fn read_bounded(path: &Path, maximum: u64) -> Result<Vec<u8>, String> {
     Ok(bytes)
 }
 
-fn validate_snapshot(root: &Path, spec: &Spec, sha: &str, parse: bool) -> Result<(), String> {
+fn validate_snapshot(
+    root: &Path,
+    spec: &Spec,
+    sha: &str,
+    shared: bool,
+    parse: bool,
+) -> Result<(), String> {
     let git = root.join(".git");
     if !fs::symlink_metadata(&git).is_ok_and(|metadata| metadata.is_dir()) {
         return Err("Invalid snapshot Git metadata".into());
@@ -880,7 +1050,12 @@ fn validate_snapshot(root: &Path, spec: &Spec, sha: &str, parse: bool) -> Result
     let marker: Snapshot =
         serde_json::from_slice(&read_bounded(&git.join(SNAPSHOT_MARKER), 16 * 1024)?)
             .map_err(|error| error.to_string())?;
-    if marker.spec != *spec || marker.sha != sha {
+    let matches = if shared {
+        marker.repo.as_ref() == Some(&spec.repo) && marker.spec.is_none()
+    } else {
+        marker.spec.as_ref() == Some(spec) && marker.repo.is_none()
+    };
+    if !matches || marker.sha != sha {
         return Err("Snapshot source/commit does not match its manifest".into());
     }
     let source = entry_source(root, &spec.entry)?;
@@ -1257,19 +1432,56 @@ fn execute_job(
             let mut available = BTreeMap::new();
             let mut checked = Vec::new();
             let mut errors = Vec::new();
+            let mut heads = BTreeMap::new();
+            let mut catalogs = BTreeMap::new();
             for record in records {
                 if cancel.check().is_err() {
                     break;
                 }
-                let result =
-                    Temporary::new(&env::temp_dir(), "plugin-check").and_then(|workspace| {
-                        remote_head(&record.spec, git, &workspace.path, timeout, cancel)
-                    });
-                match result {
-                    Ok(sha) => {
+                let key = (record.spec.repo.clone(), record.spec.branch.clone());
+                let result = heads
+                    .entry(key)
+                    .or_insert_with(|| {
+                        Temporary::new(&env::temp_dir(), "plugin-check").and_then(|workspace| {
+                            remote_head(&record.spec, git, &workspace.path, timeout, cancel)
+                        })
+                    })
+                    .clone();
+                let candidate = result.and_then(|sha| {
+                    let Some(installed) = record.current else {
+                        return Ok(None);
+                    };
+                    if installed == sha {
+                        return Ok(None);
+                    }
+                    let version = if let Some(current) = &record.version {
+                        let key = (record.spec.repo.clone(), sha.clone());
+                        let versions = catalogs
+                            .entry(key)
+                            .or_insert_with(|| {
+                                remote_catalog(&record.spec, &sha, git, timeout, cancel)
+                            })
+                            .as_ref()
+                            .map_err(Clone::clone)?;
+                        let next = versions.get(&record.spec.entry);
+                        if !newer(current, next.map(String::as_str))? {
+                            return Ok(None);
+                        }
+                        next.cloned()
+                    } else {
+                        None
+                    };
+                    Ok(Some(Candidate {
+                        installed,
+                        sha,
+                        version,
+                    }))
+                });
+                match candidate {
+                    Ok(next) => {
                         checked.push(record.spec.name.clone());
-                        if record.current.as_ref() != Some(&sha) {
-                            available.insert(record.spec.name, sha);
+                        if let Some(next) = next {
+                            available.insert(record.spec.name, next);
                         }
                     }
                     Err(error) => errors.push((
@@ -1306,15 +1518,34 @@ fn install(
     }
     let workspace = Temporary::new(&env::temp_dir(), "plugin-git")?;
     let remote = remote_head(spec, git, &workspace.path, timeout, cancel)?;
+    let prior = &registered.plugins[&spec.name];
+    if update {
+        if let (Some(installed), Some(current)) = (&prior.current, &prior.version) {
+            if remote == *installed
+                || !newer(
+                    current,
+                    remote_catalog(spec, &remote, git, timeout, cancel)?
+                        .get(&spec.entry)
+                        .map(String::as_str),
+                )?
+            {
+                return Ok(Promotion {
+                    sha: installed.clone(),
+                    changed: false,
+                    updated: false,
+                });
+            }
+        }
+    }
     let packages = root.join("packages");
     ensure_directory(&packages)?;
-    let package = packages.join(&spec.name);
+    let package = repository_cache(root, &spec.repo);
     ensure_directory(&package)?;
-    let mut sha = remote;
-    let mut target = snapshot_path(root, &spec.name, &sha);
+    let sha = remote;
+    let target = package.join(&sha);
     let existed = fs::symlink_metadata(&target).is_ok();
     if existed {
-        validate_snapshot(&target, spec, &sha, true)?;
+        validate_snapshot(&target, spec, &sha, true, true)?;
     } else {
         let staging = Temporary::new(&package, "staging")?;
         let checkout = staging.path.join("source");
@@ -1340,7 +1571,7 @@ fn install(
             cancel,
         )?;
         let reference = format!("refs/remotes/origin/{}^{{commit}}", spec.branch);
-        sha = git_output(
+        let fetched = git_output(
             git_command(git)
                 .current_dir(&checkout)
                 .args(["rev-parse", "--verify", &reference]),
@@ -1350,8 +1581,8 @@ fn install(
         )?
         .trim()
         .to_string();
-        if !valid_sha(&sha) {
-            return Err("Git returned an invalid commit ID".into());
+        if fetched != sha {
+            return Err("Branch changed during download. Retry plugin installation".into());
         }
         git_output(
             git_command(git)
@@ -1364,7 +1595,8 @@ fn install(
         let source = entry_source(&checkout, &spec.entry)?;
         validate_lua(&source, &spec.entry)?;
         let marker = Snapshot {
-            spec: spec.clone(),
+            spec: None,
+            repo: Some(spec.repo.clone()),
             sha: sha.clone(),
         };
         let marker_path = checkout.join(".git").join(SNAPSHOT_MARKER);
@@ -1376,14 +1608,21 @@ fn install(
         serde_json::to_writer(&mut marker_file, &marker).map_err(|error| error.to_string())?;
         marker_file.sync_all().map_err(|error| error.to_string())?;
         cancel.check()?;
-        target = snapshot_path(root, &spec.name, &sha);
-        if fs::symlink_metadata(&target).is_ok() {
-            validate_snapshot(&target, spec, &sha, true)?;
-        } else {
-            fs::rename(&checkout, &target).map_err(|error| error.to_string())?;
+        // A concurrent installer may have published this exact commit first.
+        if let Err(error) = fs::rename(&checkout, &target) {
+            if !target.exists() {
+                return Err(error.to_string());
+            }
+            validate_snapshot(&target, spec, &sha, true, true)?;
         }
     }
     cancel.check()?;
+    let version = catalog_version(&target, &spec.entry);
+    if let Some(current) = &prior.version {
+        if !newer(current, version.as_deref())? {
+            return Err("Snapshot does not contain a newer plugin version".into());
+        }
+    }
     let mut changed = !existed;
     let mut was_installed = false;
     transaction(root, true, |manifest| {
@@ -1397,6 +1636,9 @@ fn install(
         }
         was_installed = record.current.is_some();
         changed |= record.current.as_ref() != Some(&sha);
+        changed |= !record.shared || record.version != version;
+        record.shared = true;
+        record.version = version;
         record.current = Some(sha.clone());
         Ok(changed)
     })?;
@@ -1433,6 +1675,57 @@ mod tests {
             thread::sleep(Duration::from_millis(10));
         }
         events
+    }
+
+    #[test]
+    fn checked_versions_must_advance_and_be_unambiguous() {
+        assert!(newer("0.9.9", Some("0.10.0")).unwrap());
+        assert!(!newer("1.0.0", Some("1.0.0+build2")).unwrap());
+        assert!(!newer("1.0.0", Some("0.9.9")).unwrap());
+        assert!(newer("1.0.0", None).is_err());
+        assert!(parse_catalog(
+            br#"[{"entry":"a","version":"1.0.0"},{"entry":"a","version":"2.0.0"}]"#
+        )
+        .unwrap()
+        .is_empty());
+    }
+
+    #[test]
+    fn legacy_snapshot_and_invalid_catalog_fall_back_to_commit() {
+        let project = Project::new();
+        project.publish(1);
+        let root = project.0.join("managed");
+        let mut manager = Manager::new(root.clone());
+        let registration = spec(&project, "demo");
+        manager.add(registration.clone()).unwrap();
+        finish(&mut manager);
+        let active = Manager::new(root.clone()).installed().remove(0);
+        let short = format!("@{}", &active.sha[..8]);
+        assert_eq!(manager.revision("demo").unwrap(), short);
+        let legacy = root.join("packages/demo").join(&active.sha);
+        fs::create_dir_all(legacy.parent().unwrap()).unwrap();
+        fs::rename(&active.root, &legacy).unwrap();
+        fs::write(
+            legacy.join(".git").join(SNAPSHOT_MARKER),
+            serde_json::json!({"spec":registration,"sha":active.sha}).to_string(),
+        )
+        .unwrap();
+        transaction(&root, true, |m| {
+            m.plugins.get_mut("demo").unwrap().shared = false;
+            Ok(true)
+        })
+        .unwrap();
+        assert_eq!(
+            Manager::new(root).installed()[0].root,
+            legacy.canonicalize().unwrap()
+        );
+        fs::create_dir(legacy.join("plugins")).unwrap();
+        fs::write(
+            legacy.join("plugins/catalog.json"),
+            r#"[{"entry":"plugin.lua","version":"invalid"}]"#,
+        )
+        .unwrap();
+        assert_eq!(catalog_version(&legacy, "plugin.lua"), None);
     }
 
     #[test]

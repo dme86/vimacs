@@ -26,7 +26,9 @@ pub enum Action {
 
 impl ToggleTermPlugin {
     pub fn new(runtime: LuaRuntime) -> mlua::Result<Self> {
-        runtime.table("toggleterm")?;
+        if runtime.enabled("toggleterm") {
+            runtime.table("toggleterm")?;
+        }
         Ok(Self { runtime })
     }
 
@@ -65,6 +67,9 @@ impl ToggleTermPlugin {
     }
 
     pub fn active(&self) -> mlua::Result<Option<String>> {
+        if !self.runtime.enabled("toggleterm") {
+            return Ok(None);
+        }
         self.table()?.get::<Function>("active")?.call(())
     }
 

@@ -6,6 +6,12 @@ share that interpreter and the public `vimacs` API. Loading a plugin does not
 create another interpreter. Lua code can add commands, change keymaps, inspect
 and edit buffers, and react to editor events without recompiling Rust.
 
+Use `vimacs.plugins.enabled("org")` to check whether a Core Extra is switched on,
+including while it waits for first use. Unknown names return false. For example,
+`if vimacs.plugins.enabled("tree") then vimacs.commands.run("tree") end`.
+Tree, ToggleTerm, GitSigns and Org accept `setup({...})` options while disabled.
+Vimacs applies those options on activation. See [plugin states](plugins.md#what-the-plugin-states-mean).
+
 See [the plugin guide](api.md) for transactions, UI, async work, lifecycle, locking, LuaLS and tests.
 
 ## Configuration and interactive development
@@ -94,7 +100,7 @@ example, **replace this placeholder URL** before running:
 already registered plugin; `:plugins sync` installs missing registrations only.
 `:plugins update NAME` updates one installed plugin; `:plugins update` updates
 all installed plugins, even if their last check did not report an update.
-`:plugins check` compares remote branch hashes asynchronously. The same check
+`:plugins check` compares catalog versions asynchronously and uses commit IDs for unversioned plugins. The same check
 runs in the background at startup; availability produces a notification and
 badge, without automatically updating installed code.
 
@@ -123,9 +129,10 @@ The manager is also accessible from Lua:
 | `vimacs.plugins.install(name)` | Queue installation of a registered plugin. |
 | `vimacs.plugins.update(name)` | Queue an update of one installed plugin. |
 | `vimacs.plugins.update()` | Queue updates for all installed plugins. |
-| `vimacs.plugins.check()` | Queue remote hash checks. |
+| `vimacs.plugins.check()` | Queue plugin update checks. |
 | `vimacs.plugins.remove(name)` | Remove a registration; the running plugin remains until restart. |
-| `vimacs.plugins.list()` | Read registered plugin metadata from the editor snapshot. |
+| `vimacs.plugins.catalog()` | Read a fresh list of Core Extras with name, version, entry, command and description. Includes disabled Extras. |
+| `vimacs.plugins.list()` | Read registered Git plugins. The optional revision field shows the installed version or short commit ID. startup_sha identifies the running snapshot. |
 
 Each list entry contains `name` and `status`, plus `startup_sha` for the
 snapshot selected at this startup and `load_error` if its entry failed.

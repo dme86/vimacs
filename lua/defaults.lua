@@ -16,18 +16,12 @@ local function bind(mode, keys, name)
   vimacs.keymap.set(mode, keys, name)
 end
 
-vimacs.commands.add("signature", function(args)
-  vimacs.core("signature", { args = args })
-end)
-bind("insert", "ctrl-k", "signature")
-
 vimacs.commands.add("plugins", function(args)
   vimacs.core("plugins", { args = args })
 end)
 
 for _, name in ipairs({
   "save", "save_all", "quit", "open_prompt", "command_prompt",
-  "diagnostics", "diagnostic_next", "diagnostic_previous", "diagnostic_line",
   "search_forward", "search_backward", "search_next", "search_previous",
   "buffer_picker", "buffer_next", "buffer_previous", "buffer_last",
   "select_function", "undo", "redo", "insert_mode", "append",
@@ -132,29 +126,10 @@ for keys, name in pairs({
   ["A"] = "insert_end", ["o"] = "open_below", ["O"] = "open_above",
   ["g ;"] = "change_back", ["g ,"] = "change_forward",
   ["d d"] = "delete_line", ["y y"] = "yank_line",
-  ["] d"] = "diagnostic_next", ["[ d"] = "diagnostic_previous",
-  ["g l"] = "diagnostic_line", ["<leader> l d"] = "diagnostics",
   ["/"] = "search_forward", ["?"] = "search_backward",
   ["n"] = "search_next", ["N"] = "search_previous",
   ["x"] = "delete_char", ["p"] = "paste", ["P"] = "paste_before", [":"] = "command_prompt",
 }) do bind("normal", keys, name) end
-
-for _, name in ipairs({ "markdown", "md", "MarkdownPreview" }) do
-  vimacs.commands.add(name, function(args)
-    vimacs.core("markdown", { args = args })
-  end)
-end
-bind("normal", "<leader> m p", "markdown")
-vimacs.commands.add("markdown_browser", function()
-  vimacs.core("markdown", { args = "browser" })
-end)
-bind("normal", "<leader> m b", "markdown_browser")
-for _, mode in ipairs({ "normal", "visual", "insert" }) do
-  bind(mode, "f5", "markdown")
-  for _, dir in ipairs({ "up", "down" }) do
-    bind(mode, "alt-" .. dir, function() vimacs.core("markdown", { args = dir }) end)
-  end
-end
 
 command("context_help")
 for _, name in ipairs({"help", "h"}) do
@@ -270,21 +245,38 @@ for key,name in pairs({a="foldtoggle",c="foldclose",o="foldopen",M="foldall",R="
   bind("normal","z "..key,name)
 end
 
--- Keep the Org parser off the startup path.
-local function org(args)
-  vimacs.plugins.load("org")
-  assert(vimacs.commands.run("org-action",args))
-end
-vimacs.commands.add("org",org)
-for name,key in pairs({agenda="a",capture="c",todo="t",deadline="d",schedule="s"}) do
-  local command_name=(name=="agenda" or name=="capture") and name or "org-"..name
-  vimacs.commands.add(command_name,function(args) org(name.." "..args) end)
-  bind("normal","<leader> o "..key,command_name)
-end
-for _,event in ipairs({"buffer_open","buffer_saved"}) do
-  vimacs.hooks.add(event,"org-loader",function(e)
-    if e.path and e.path:lower():match("%.org$") then org("refresh "..e.id) end
-  end)
-end
+vimacs.commands.add("setup",function(args)
+  local first=args=="first-run"
+  local profiles={"essential","developer","complete","custom"}
+  local function choose(name) vimacs.core("plugins",{args="profile "..name}) end
+  vimacs.ui.picker({
+    title=" Vimacs setup · Enter select · Esc "..(first and "use Developer" or "cancel"),
+    selected=2, width=88, height=45,
+    lines={
+      " Essential    Core editor · all Core Extras off",
+      " Developer    Tree + finder, GitSigns, terminal, Mason, LSP",
+      " Complete     Developer plus Markdown and Org",
+      " Custom       Choose in :plugins · Space toggles · ? help",
+    },
+    on_cancel=first and function() choose("developer") end or nil,
+  },function(_,index) choose(profiles[index]) end)
+end)
+vimacs.commands.add("plugin-help",function()
+  vimacs.ui.float{title=" Plugin states · Esc back",width=94,height=80,lines={
+    " Disabled   Included but off. No commands, keys or hooks.",
+    " Enabled    Switched on. Waiting for the first use to load code.",
+    " Loaded     Code is active now. Its commands and keys are ready.",
+    " Available  A registered Git plugin still needs installation.",
+    "",
+    " Space      Toggle a Core Extra now and on future starts.",
+    " Enter      Open an active plugin or install a registered Git plugin.",
+    " Tree includes file search. LSP needs the Mason server catalog.",
+    " Org loads on .org files, :agenda or :capture.",
+    " Type to filter. Ctrl+L clears. :setup changes bundled profiles.",
+    " Versions   v = plugin version · @ = Git commit without a version.",
+    " Git        Restart after installing or updating to use the new code.",
+    " Git only   Ctrl+S sync · Ctrl+R check · Ctrl+U update",
+  }}
+end)
 
 return M

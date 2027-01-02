@@ -6,6 +6,10 @@ Start in a directory where you can create a practice file. In your terminal, run
 vimacs
 ```
 
+If the setup window opens, choose **Developer** with Enter for this tutorial.
+Run `:setup` to change profiles later. In `:plugins`, Space switches a Core Extra on or off
+and **?** explains [the plugin states](plugins.md#what-the-plugin-states-mean).
+
 The large area is your document. Look near the bottom for the mode and status
 line. The last line is also where Vimacs asks questions and displays commands.
 

@@ -113,6 +113,15 @@ impl Columns {
         }
     }
 
+    // Keep room for the state and plugin revision even when metadata is hidden.
+    pub fn plugin_columns(mut self) -> Self {
+        if self.group > 0 && self.action < 21 {
+            self.action += self.group + 3;
+            self.group = 0;
+        }
+        self
+    }
+
     pub fn row(&self, name: &str, group: &str, action: &str, detail: &str) -> String {
         fn cell(text: &str, width: usize) -> String {
             let clean: String = text.chars().filter(|c| !c.is_control()).collect();
@@ -129,6 +138,13 @@ impl Columns {
         }
         row.push_str("   ");
         let span = if self.action >= 40 { 17 } else { 12 };
+        let detail = if detail.starts_with(':') && self.action < span + 3 + detail.width() {
+            detail
+                .split_once(" · ")
+                .map_or(detail, |(command, _)| command)
+        } else {
+            detail
+        };
         if !detail.is_empty() && action.width() <= span && self.action >= span + 3 + detail.width()
         {
             row.push_str(&cell(action, span));
@@ -571,7 +587,7 @@ impl Cache {
                     ),
                     PickerKind::Hover => "  Rust language server · Esc close".to_string(),
                     PickerKind::Plugins => format!(
-                        "  {}/{} plugins · Enter open/install · Ctrl+U update · Esc close",
+                        "  {}/{} · Space toggle · ? states · Enter open/install · Esc close",
                         finder.total_matches, finder.scanned
                     ),
                     PickerKind::Mason => {

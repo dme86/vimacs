@@ -4,20 +4,20 @@ use super::*;
 use mlua::Table;
 use plugin_manager::{Event as PluginEvent, Spec};
 
-const HELP: &str = "Plugins: Enter open/install · Ctrl+U update · Ctrl+R check · Ctrl+S sync";
-const BUNDLED: [(&str, &str); 6] = [
-    ("mason", "mason"),
-    ("lsp", "diagnostics"),
-    ("toggleterm", "terminal"),
-    ("tree", "tree"),
-    ("gitsigns", "gitsigns"),
-    ("org", "agenda"),
-];
+const HELP: &str = "Plugins: Space toggle · ? states · Enter open/install · :setup profiles";
+use profiles::{Extra, CATALOG};
 
-fn bundled_matches(query: &str) -> impl Iterator<Item = (&'static str, &'static str)> {
+fn bundled_matches(query: &str) -> impl Iterator<Item = &'static Extra> {
     let query = query.to_lowercase();
-    BUNDLED.into_iter().filter(move |(name, action)| {
-        let label = format!("{name} bundled {action}");
+    CATALOG.iter().filter(move |extra| {
+        let (name, action) = (extra.name.as_str(), extra.command.as_str());
+        if matches!(query.as_str(), "core" | "extra" | "core extra" | "bundled") {
+            return true;
+        }
+        let label = format!("{name} {action}");
+        if extra.entry.contains(&query) {
+            return true;
+        }
         let mut letters = label.chars();
         query
             .chars()
@@ -25,7 +25,7 @@ fn bundled_matches(query: &str) -> impl Iterator<Item = (&'static str, &'static 
     })
 }
 
-const USAGE: &str = "Usage: plugins [add NAME REPO [BRANCH] [ENTRY]|install NAME|sync|update [NAME]|check|remove NAME]";
+const USAGE: &str = "Usage: plugins [catalog|enable NAME|disable NAME|help|add NAME REPO [BRANCH] [ENTRY]|install NAME|sync|update [NAME]|check|remove NAME]";
 
 fn clean_message(value: &str) -> String {
     value
@@ -65,6 +65,7 @@ impl Editor {
         {
             let info = lua.create_table()?;
             info.set("name", name.as_str())?;
+            info.set("revision", self.managed_plugins.revision(&name))?;
             info.set(
                 "status",
                 clean_message(&format!("{name}  {branch} · {status}")),
@@ -159,22 +160,33 @@ impl Editor {
         self.sequence = Sequence::None;
         self.count = None;
         let _ = self.lua.cancel_keys();
+        self.catalog_only = false;
         self.plugin_picker = Some(BufferPicker::default());
         self.message = HELP.into();
     }
 
     pub(super) fn plugin_view(&self, width: usize) -> Option<FinderView> {
         let picker = self.plugin_picker.as_ref()?;
-        let entries = self.managed_plugins.entries(&picker.query);
+        let entries = if self.catalog_only {
+            vec![]
+        } else {
+            self.managed_plugins.entries(&picker.query)
+        };
         let bundled = bundled_matches(&picker.query).collect::<Vec<_>>();
         let total = entries.len() + bundled.len();
         let columns = finder_ui::Columns::new(
             width,
             self.managed_plugins
                 .names()
+                .filter(|_| !self.catalog_only)
                 .map(|n| (n, "git"))
-                .chain(BUNDLED.iter().map(|(name, _)| (*name, "bundled"))),
-        );
+                .chain(
+                    CATALOG
+                        .iter()
+                        .map(|item| (item.name.as_str(), "core extra")),
+                ),
+        )
+        .plugin_columns();
         Some(FinderView {
             query: picker.query.clone(),
             selected: if total == 0 {
@@ -188,6 +200,9 @@ impl Editor {
                     if let Some(error) = self.plugin_load_errors.get(&name) {
                         return columns.row(&name, "git", &format!("load failed: {error}"), "");
                     }
+                    if status == "not installed" {
+                        return columns.row(&name, "git", "Available", "Enter to install");
+                    }
                     let (revision, state) = status
                         .split_once(" · ")
                         .filter(|(sha, _)| sha.bytes().all(|b| b.is_ascii_hexdigit()))
@@ -197,27 +212,45 @@ impl Editor {
                     } else {
                         format!("{branch} @ {revision}")
                     };
-                    columns.row(&name, "git", state, &detail)
+                    let label = match self.managed_plugins.revision(&name) {
+                        Some(version) if state.starts_with('→') => format!("{version} {state}"),
+                        Some(version) => format!("{state:<8}  {version}"),
+                        None => state.to_string(),
+                    };
+                    columns.row(&name, "git", &label, &detail)
                 })
-                .chain(bundled.into_iter().map(|(name, action)| {
+                .chain(bundled.into_iter().map(|extra| {
+                    let (name, action) = (extra.name.as_str(), extra.command.as_str());
+                    let state = self.bundled_state(name);
+                    let detail = format!(":{action} · {}", extra.description);
                     columns.row(
                         name,
-                        "bundled",
-                        &format!(":{action}"),
-                        "updates with Vimacs",
+                        "core extra",
+                        &format!("{state:<8}  v{}", extra.version),
+                        &detail,
                     )
                 }))
                 .collect(),
             total_matches: total,
-            scanned: self.managed_plugins.len() + BUNDLED.len(),
+            scanned: if self.catalog_only {
+                CATALOG.len()
+            } else {
+                self.managed_plugins.len() + CATALOG.len()
+            },
         })
     }
 
     pub(super) fn plugins_command(&mut self, arguments: &str) {
         let args: Vec<_> = arguments.split_whitespace().collect();
         self.message = match args.as_slice() {
-            [] => {
+            [] | ["catalog"] => {
                 self.open_plugin_picker();
+                self.catalog_only = !args.is_empty();
+                return;
+            }
+            [op @ ("enable" | "disable" | "profile"), name] => self.change_bundled(op, name),
+            ["help"] => {
+                self.command("plugin-help");
                 return;
             }
             ["add", name, repo] | ["add", name, repo, _] | ["add", name, repo, _, _] => {
@@ -310,7 +343,11 @@ impl Editor {
         let Some(picker) = self.plugin_picker.as_ref() else {
             return;
         };
-        let entries = self.managed_plugins.entries(&picker.query);
+        let entries = if self.catalog_only {
+            vec![]
+        } else {
+            self.managed_plugins.entries(&picker.query)
+        };
         let bundled = bundled_matches(&picker.query).collect::<Vec<_>>();
         let count = entries.len() + bundled.len();
         let index = picker.selected.min(count.saturating_sub(1));
@@ -348,10 +385,25 @@ impl Editor {
         }
         match key.code {
             KeyCode::Esc => self.plugin_picker = None,
+            KeyCode::Char('?') => self.command("plugin-help"),
+            KeyCode::Char(' ') if builtin.is_some() => {
+                let name = builtin.unwrap().name.as_str();
+                let op = if self.lua.enabled(name) {
+                    "disable"
+                } else {
+                    "enable"
+                };
+                self.plugins_command(&format!("{op} {name}"));
+            }
             KeyCode::Enter => {
                 if let Some(name) = selected {
                     self.plugins_command(&format!("install {name}"));
-                } else if let Some((_, action)) = builtin {
+                } else if let Some(extra) = builtin {
+                    let (name, action) = (extra.name.as_str(), extra.command.as_str());
+                    if !self.lua.enabled(name) {
+                        self.message = format!("{name} disabled · Space to enable · ? for help");
+                        return;
+                    }
                     self.plugin_picker = None;
                     self.command(action);
                 }
@@ -463,7 +515,7 @@ mod tests {
 
         editor.command("plugins");
         let view = editor.plugin_view(90).unwrap();
-        for field in ["bundled", ":", "updates with Vimacs"] {
+        for field in ["core extra", ":"] {
             let position = view.matches[0].find(field).unwrap();
             assert!(view
                 .matches
@@ -471,16 +523,24 @@ mod tests {
                 .all(|row| row.find(field) == Some(position)));
         }
         let compact = editor.plugin_view(42).unwrap();
-        assert!(compact.matches[1].ends_with(":diagnostics"));
+        assert!(compact.matches[1].contains("Loaded"));
+        assert!(compact.matches[1].contains(&format!("v{}", CATALOG[1].version)));
         assert!(!compact.matches[1].contains("updates"));
         editor.plugin_picker.as_mut().unwrap().query = "lsp".into();
         assert_eq!(editor.plugin_view(90).unwrap().matches[0], view.matches[1]);
         editor.plugin_picker.as_mut().unwrap().query.clear();
-        assert_eq!((view.total_matches, view.scanned, view.selected), (6, 6, 1));
+        assert_eq!((view.total_matches, view.scanned, view.selected), (7, 7, 1));
         terminal.process(&frame(&mut editor));
         let visible = terminal.screen().contents();
         assert!(visible.contains("PLUGINS"));
-        assert!(visible.contains("bundled"));
+        assert!(visible.contains("core extra"));
+        press(&mut editor, KeyCode::Char('?'));
+        terminal.process(&frame(&mut editor));
+        assert!(terminal.screen().contents().contains("Included but off"));
+        press(&mut editor, KeyCode::Esc);
+        terminal.process(&frame(&mut editor));
+        assert!(!terminal.screen().contents().contains("Included but off"));
+        assert!(terminal.screen().contents().contains("core extra"));
         press(&mut editor, KeyCode::Tab);
         assert_eq!(editor.plugin_view(90).unwrap().selected, 2);
         control(&mut editor, 'u');

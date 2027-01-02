@@ -1,6 +1,10 @@
 -- Run with vimacs --headless tests/api.lua. No TTY, downloads or shell needed.
 local v = vimacs
 assert(v.api_version == 1)
+local extras=v.plugins.catalog()
+assert(#extras>0 and extras[1].version:match("^%d+%.%d+%.%d+"))
+extras[1].name="changed"
+assert(v.plugins.catalog()[1].name~="changed")
 local id = v.buffer.current()
 assert(not pcall(v.buffer.transaction,id,function(d)
   d.lines[1]="discard"

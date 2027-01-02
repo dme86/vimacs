@@ -126,6 +126,7 @@ pub(super) struct Resources {
     workers: Vec<thread::JoinHandle<()>>,
 }
 struct View {
+    dialog: bool,
     input: bool,
     searchable: bool,
     query: String,
@@ -200,12 +201,85 @@ impl Resources {
         }
         Ok(())
     }
+    fn paint_dialog(
+        v: &View,
+        out: &mut impl Write,
+        w: usize,
+        h: usize,
+        width: usize,
+    ) -> io::Result<()> {
+        use finder_ui::{BG, BORDER_FG, HIGHLIGHT_BG, INPUT_BG, TEXT_FG};
+        let count = if v.input {
+            1
+        } else {
+            v.lines.len().max(1).min(h - 5)
+        };
+        let x = (w - width) / 2;
+        let y = (h - count - 5) / 2;
+        let inner = width - 2;
+        let start = (v.selected + 1).saturating_sub(count);
+        let mut row = |i: usize, text: &str, bg: Color, fg: Color| -> io::Result<()> {
+            queue!(
+                out,
+                MoveTo(x as u16, (y + i) as u16),
+                SetBackgroundColor(BG),
+                SetForegroundColor(BORDER_FG),
+                Print("│"),
+                SetBackgroundColor(bg),
+                SetForegroundColor(fg),
+                Print(fit_cells(text, inner)),
+                SetBackgroundColor(BG),
+                SetForegroundColor(BORDER_FG),
+                Print("│"),
+                ResetColor
+            )
+        };
+        row(1, &format!("  {}", v.title.trim()), BG, TEXT_FG)?;
+        for i in 0..count {
+            if v.input {
+                let tail = finder_ui::trailing_query(&v.query, inner - 6);
+                row(i + 2, &format!("  › {tail}▏"), INPUT_BG, TEXT_FG)?;
+            } else {
+                let selected = start + i == v.selected;
+                let prefix = if selected { " › " } else { "   " };
+                let line = v.lines.get(start + i).map_or("", String::as_str);
+                row(
+                    i + 2,
+                    &format!("{prefix}{}", line.trim_start()),
+                    if selected { HIGHLIGHT_BG } else { BG },
+                    TEXT_FG,
+                )?;
+            }
+        }
+        let help = if v.input {
+            "  Enter confirm  ·  Esc cancel"
+        } else {
+            "  ↑↓ select  ·  Enter edit/confirm  ·  Esc cancel"
+        };
+        row(count + 3, help, BG, TEXT_FG)?;
+        for (i, left, right) in [(0, '╭', '╮'), (count + 2, '├', '┤'), (count + 4, '╰', '╯')]
+        {
+            queue!(
+                out,
+                MoveTo(x as u16, (y + i) as u16),
+                SetBackgroundColor(BG),
+                SetForegroundColor(BORDER_FG),
+                Print(format!("{left}{}{right}", "─".repeat(inner))),
+                ResetColor
+            )?;
+        }
+        queue!(out, crossterm::cursor::Hide)
+    }
+
     fn paint_view(v: &View, out: &mut impl Write, cols: u16, rows: u16) -> io::Result<()> {
         let (w, h) = (cols as usize, rows.saturating_sub(2) as usize);
         if w < 4 || h < 2 {
             return Ok(());
         }
         let width = (w * v.width / 100).clamp(4, w);
+        if v.dialog && width >= 12 && h >= 6 && !v.searchable && v.previews.is_empty() {
+            return Self::paint_dialog(v, out, w, h, width.min(80));
+        }
         let height = if v.input {
             2
         } else {
@@ -259,13 +333,13 @@ impl Resources {
                 out,
                 MoveTo(x as u16, (y + i) as u16),
                 SetBackgroundColor(if active {
-                    Color::DarkBlue
+                    finder_ui::HIGHLIGHT_BG
                 } else if i == 0 {
-                    Color::DarkCyan
+                    finder_ui::INPUT_BG
                 } else {
-                    Color::DarkGrey
+                    finder_ui::BG
                 }),
-                SetForegroundColor(Color::White),
+                SetForegroundColor(finder_ui::TEXT_FG),
                 Print(rendered),
                 ResetColor
             )?;
@@ -408,6 +482,7 @@ impl Editor {
                     .map(clean)
                     .collect();
                 let mut view = View {
+                    dialog: a.get("dialog")?,
                     input: a.get("input")?,
                     searchable: a.get("searchable")?,
                     query: clean(a.get("query")?),

@@ -897,7 +897,7 @@ local function view(opts,position,select_item)
   serial=serial+1
   local id=serial
   resource("view",{id=id,title=opts.title or "Esc to close",lines=copy(lines),token=token,
-    input=opts.input==true,searchable=opts.searchable==true,query=opts.query or "",
+    dialog=opts.dialog==true,input=opts.input==true,searchable=opts.searchable==true,query=opts.query or "",
     previews=copy(opts.previews or {}),keys=copy(opts.keys or {}),selected=opts.selected or 1,
     position=opts.position or position,width=opts.width or 70,height=opts.height or 50})
   return id

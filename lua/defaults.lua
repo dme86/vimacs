@@ -20,7 +20,7 @@ end
 -- the Lua entry without running it before publishing an installed revision.
 local function add_github(previous, reason)
   vimacs.ui.input({
-    title=reason or " Add GitHub plugin · owner/repo or GitHub URL · Esc cancel",
+    dialog=true,title=reason or "Add GitHub plugin · owner/repo or GitHub URL",
     query=previous or "",width=90,
   },function(value)
     local path=value:match("^%s*(.-)%s*$"):gsub("^https://github%.com/","")
@@ -38,7 +38,7 @@ local function add_github(previous, reason)
     local fields={"repo","name","branch","entry"}
     local function review(selected)
       vimacs.ui.picker({
-        title=" Add plugin · Enter edit/select · Esc cancel",
+        dialog=true,title="Review GitHub plugin",
         width=94,height=60,selected=selected or 5,
         lines={
           " GitHub      "..path,
@@ -48,7 +48,7 @@ local function add_github(previous, reason)
           " Trust this repository and install",
           " Cancel",
           "",
-          " Checks Git and Lua syntax. Code runs with your permissions on restart.",
+          " Code runs with your permissions on restart.",
         },
       },function(_,index)
         if index==1 then return add_github(path) end
@@ -58,7 +58,7 @@ local function add_github(previous, reason)
         end
         local key=fields[index]
         if not key then return end
-        vimacs.ui.input({title=" Edit "..key.." · Enter apply · Esc cancel",query=spec[key],width=90},function(text)
+        vimacs.ui.input({dialog=true,title="Edit "..key,query=spec[key],width=90},function(text)
           spec[key]=text:match("^%s*(.-)%s*$")
           review(index)
         end)

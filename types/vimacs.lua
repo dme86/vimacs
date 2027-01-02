@@ -18,6 +18,7 @@
 ---@field id? integer
 ---@field revision integer
 ---@class VimacsView
+---@field dialog? boolean Compact framed prompt or picker, at most 80 cells wide
 ---@field searchable? boolean
 ---@field previews? string[]
 ---@field keys? string[] Ctrl combinations, lower-case letters

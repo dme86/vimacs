@@ -502,6 +502,9 @@ public API v1 additions. They share the normal callback and ownership rules.
 
 - `vimacs.keymap.filetype("org", "tab", callback)` overrides one Normal key
   for a filename extension. The callback can also be a registered command name.
+- Set `dialog=true` on an input or a simple picker for a centered, framed
+  dialog with keyboard hints and a maximum width of 80 cells. Searchable
+  pickers and preview panes keep their standard layout.
 - `vimacs.ui.input({title="Name",query=""}, callback)` passes one line on
   Enter. Esc cancels. Bracketed paste joins multiple lines with spaces.
 - `vimacs.ui.picker` accepts `searchable=true`, an initial query, a one-based

@@ -12,27 +12,27 @@ use unicode_width::{UnicodeWidthChar, UnicodeWidthStr};
 
 use crate::plugins::FinderView;
 
-const BG: Color = Color::Rgb {
+pub(super) const BG: Color = Color::Rgb {
     r: 34,
     g: 35,
     b: 44,
 };
-const INPUT_BG: Color = Color::Rgb {
+pub(super) const INPUT_BG: Color = Color::Rgb {
     r: 49,
     g: 46,
     b: 64,
 };
-const HIGHLIGHT_BG: Color = Color::Rgb {
+pub(super) const HIGHLIGHT_BG: Color = Color::Rgb {
     r: 77,
     g: 65,
     b: 99,
 };
-const BORDER_FG: Color = Color::Rgb {
+pub(super) const BORDER_FG: Color = Color::Rgb {
     r: 153,
     g: 139,
     b: 183,
 };
-const TEXT_FG: Color = Color::Rgb {
+pub(super) const TEXT_FG: Color = Color::Rgb {
     r: 220,
     g: 221,
     b: 231,
@@ -170,7 +170,7 @@ impl Columns {
 }
 
 // Keep the newest portion of long searches visible near the input cursor.
-fn trailing_query(query: &str, cells: usize) -> String {
+pub(super) fn trailing_query(query: &str, cells: usize) -> String {
     let mut current = 0usize;
     let mut chars = Vec::new();
     for ch in query.chars().rev() {

@@ -514,6 +514,33 @@ mod tests {
     }
 
     #[test]
+    fn github_input_has_contrast_and_keeps_the_caret_in_view() {
+        let project = Project::new();
+        let mut editor = project.editor("");
+        editor.command("plugins");
+        control(&mut editor, 'a');
+        editor.pasted(&format!(
+            "https://github.com/{}/repo/blob/main/notes.lua",
+            "x".repeat(90)
+        ));
+        let mut terminal = vt100::Parser::new(
+            NonZeroU16::new(24).unwrap(),
+            NonZeroU16::new(120).unwrap(),
+            0,
+        );
+        terminal.process(&frame(&mut editor));
+        let screen = terminal.screen();
+        let title = screen.cell(9, 23).unwrap();
+        assert_eq!(title.contents(), "A");
+        assert_eq!(title.bgcolor(), vt100::Color::Rgb(34, 35, 44));
+        assert_eq!(title.fgcolor(), vt100::Color::Rgb(220, 221, 231));
+        assert_eq!(screen.cell(8, 20).unwrap().contents(), "╭");
+        assert_eq!(screen.cell(8, 99).unwrap().contents(), "╮");
+        assert!(screen.contents().contains("notes.lua▏"));
+        assert!(screen.contents().contains("Esc cancel"));
+    }
+
+    #[test]
     fn github_dialog_validates_paste_and_waits_for_explicit_trust() {
         let project = Project::new();
         let mut editor = project.editor("unchanged");

@@ -16,7 +16,60 @@ local function bind(mode, keys, name)
   vimacs.keymap.set(mode, keys, name)
 end
 
+-- Keep repository text as data. The manager validates the spec and compiles
+-- the Lua entry without running it before publishing an installed revision.
+local function add_github(previous, reason)
+  vimacs.ui.input({
+    title=reason or " Add GitHub plugin · owner/repo or GitHub URL · Esc cancel",
+    query=previous or "",width=90,
+  },function(value)
+    local path=value:match("^%s*(.-)%s*$"):gsub("^https://github%.com/","")
+      :gsub("^git@github%.com:",""):gsub("/$",""):gsub("%.git$","")
+    local project,branch,entry=path:match("^([^/]+/[^/]+)/blob/([^/]+)/(.+%.lua)$")
+    path=project or path
+    local owner,repo=path:match("^([%w%-]+)/([%w%._%-]+)$")
+    if not owner or repo=="." or repo==".." or #path>160 then
+      return add_github(value," Invalid GitHub repository · enter owner/repo")
+    end
+    local base=entry and entry:match("([^/]+)%.lua$") or repo
+    if base=="plugin" then base=repo end
+    local spec={repo="https://github.com/"..path..".git", branch=branch or "main",
+      name=base:lower():gsub("%.","-"):gsub("^[^a-z0-9]+",""):sub(1,64),entry=entry or "plugin.lua"}
+    local fields={"repo","name","branch","entry"}
+    local function review(selected)
+      vimacs.ui.picker({
+        title=" Add plugin · Enter edit/select · Esc cancel",
+        width=94,height=60,selected=selected or 5,
+        lines={
+          " GitHub      "..path,
+          " Name        "..spec.name,
+          " Branch      "..spec.branch,
+          " Lua entry   "..spec.entry,
+          " Trust this repository and install",
+          " Cancel",
+          "",
+          " Checks Git and Lua syntax. Code runs with your permissions on restart.",
+        },
+      },function(_,index)
+        if index==1 then return add_github(path) end
+        if index==5 then
+          vimacs.plugins.add(spec)
+          return
+        end
+        local key=fields[index]
+        if not key then return end
+        vimacs.ui.input({title=" Edit "..key.." · Enter apply · Esc cancel",query=spec[key],width=90},function(text)
+          spec[key]=text:match("^%s*(.-)%s*$")
+          review(index)
+        end)
+      end)
+    end
+    review()
+  end)
+end
+
 vimacs.commands.add("plugins", function(args)
+  if args=="add" then return add_github() end
   vimacs.core("plugins", { args = args })
 end)
 
@@ -275,6 +328,8 @@ vimacs.commands.add("plugin-help",function()
     " Type to filter. Ctrl+L clears. :setup changes bundled profiles.",
     " Versions   v = plugin version · @ = Git commit without a version.",
     " Git        Restart after installing or updating to use the new code.",
+    " Ctrl+A     Add a trusted GitHub plugin · edit name, branch, Lua entry",
+    " Checks     :plugins checks manual or :plugins checks auto (startup)",
     " Git only   Ctrl+S sync · Ctrl+R check · Ctrl+U update",
   }}
 end)

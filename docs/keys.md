@@ -63,6 +63,8 @@ shows the sequence so far and the available next keys. Throughout this guide,
 | Choose a Core Extras profile | **`:setup`** |
 | Offline Core Extras catalog and versions | **`:plugins catalog`** |
 | Core Extras and Git plugins | **`:plugins`** |
+| Add a GitHub plugin | **Ctrl+A** inside `:plugins` |
+| Check for updates / update selected Git plugin | **Ctrl+R** / **Ctrl+U** inside `:plugins` |
 | Toggle selected Extra / explain states | **Space** / **?** inside `:plugins` |
 | Select characters / whole lines | **`v` / `V`** (Shift+V), then move the cursor. **`Esc`** cancels |
 | Move selected lines down / up | **`J` / `K`** in either Visual mode, optionally preceded by a count |

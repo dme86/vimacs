@@ -73,6 +73,8 @@ struct Record {
 
 #[derive(Clone, Serialize, Deserialize)]
 struct Manifest {
+    #[serde(default)]
+    manual_checks: bool,
     version: u32,
     plugins: BTreeMap<String, Record>,
 }
@@ -80,6 +82,7 @@ struct Manifest {
 impl Default for Manifest {
     fn default() -> Self {
         Self {
+            manual_checks: false,
             version: 1,
             plugins: BTreeMap::new(),
         }
@@ -406,6 +409,32 @@ impl Manager {
         queued
     }
 
+    pub fn root(&self) -> &Path {
+        &self.root
+    }
+
+    pub fn check_mode(&self) -> &'static str {
+        if self.manifest.manual_checks {
+            "manual"
+        } else {
+            "auto"
+        }
+    }
+
+    pub fn set_manual_checks(&mut self, manual: bool) -> Result<(), String> {
+        self.manifest = transaction(&self.root, false, |manifest| {
+            manifest.manual_checks = manual;
+            Ok(true)
+        })?;
+        Ok(())
+    }
+
+    pub fn check_on_start(&mut self) {
+        if !self.manifest.manual_checks {
+            self.check_all();
+        }
+    }
+
     pub fn check_all(&mut self) -> usize {
         if self
             .active
@@ -468,7 +497,7 @@ impl Manager {
                 } else if let Some(next) = self.available.get(name) {
                     match &next.version {
                         Some(v) => format!("→ v{v}"),
-                        None => "update available".into(),
+                        None => format!("→ @{}", &next.sha[..8]),
                     }
                 } else if let Some(sha) = &record.current {
                     let restart = !self

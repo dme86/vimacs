@@ -100,9 +100,8 @@ example, **replace this placeholder URL** before running:
 already registered plugin; `:plugins sync` installs missing registrations only.
 `:plugins update NAME` updates one installed plugin; `:plugins update` updates
 all installed plugins, even if their last check did not report an update.
-`:plugins check` compares catalog versions asynchronously and uses commit IDs for unversioned plugins. The same check
-runs in the background at startup; availability produces a notification and
-badge, without automatically updating installed code.
+`:plugins check` compares catalog versions asynchronously and uses commit IDs for unversioned plugins. In the default auto mode the same check
+runs once per interactive startup. Use `:plugins checks manual` to disable startup checks. Vimacs announces available updates in the status bar and shows the target version in red in `:plugins`. Checks never install updates.
 
 The popup accepts typing to filter, arrows/Tab to choose, Enter to install,
 Ctrl+U to update the selected plugin, Ctrl+R to check, Ctrl+S to install missing

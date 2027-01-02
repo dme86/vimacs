@@ -65,6 +65,19 @@ Use :mason to manage language servers. :diagnostics lists problems.
 On a function, press F1 for available actions or gd to jump to its definition.
 :signature shows function parameters. :popup configures suggestions.
 
+Add a GitHub plugin
+Press Ctrl+A in :plugins or type :plugins add. Paste owner/repo or a GitHub Lua file URL.
+Select a field and press Enter to edit the name, branch or entry. Esc cancels.
+Choose Trust and install only for code you trust. Git and Lua syntax checks cannot verify safety.
+The plugin runs with your permissions after restart. :plugins path shows local storage.
+Use :plugins remove NAME to unregister an entry. Cached files remain on disk.
+
+Plugin updates
+:plugins checks shows the mode. :plugins checks auto checks once per interactive start.
+:plugins checks manual disables startup checks. Ctrl+R or :plugins check still checks now.
+The red arrow points to the available version. Ctrl+U updates the selected Git entry.
+No automatic installation. Restart to activate changes. Core Extras update with Vimacs.
+
 Plugin catalog and versions
 :plugins catalog lists only Core Extras, including disabled ones. Space toggles.
 :plugins also lists separate Git installations. Type to filter, Ctrl+L clears.

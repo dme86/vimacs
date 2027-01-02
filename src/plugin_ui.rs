@@ -4,7 +4,8 @@ use super::*;
 use mlua::Table;
 use plugin_manager::{Event as PluginEvent, Spec};
 
-const HELP: &str = "Plugins: Space toggle · ? states · Enter open/install · :setup profiles";
+const HELP: &str =
+    "Plugins: Ctrl+A add · Space toggle · ? states · Enter open/install · :setup profiles";
 use profiles::{Extra, CATALOG};
 
 fn bundled_matches(query: &str) -> impl Iterator<Item = &'static Extra> {
@@ -25,7 +26,7 @@ fn bundled_matches(query: &str) -> impl Iterator<Item = &'static Extra> {
     })
 }
 
-const USAGE: &str = "Usage: plugins [catalog|enable NAME|disable NAME|help|add NAME REPO [BRANCH] [ENTRY]|install NAME|sync|update [NAME]|check|remove NAME]";
+const USAGE: &str = "Usage: plugins [path|checks auto|manual|catalog|enable NAME|disable NAME|help|add NAME REPO [BRANCH] [ENTRY]|install NAME|sync|update [NAME]|check|remove NAME]";
 
 fn clean_message(value: &str) -> String {
     value
@@ -222,7 +223,7 @@ impl Editor {
                 .chain(bundled.into_iter().map(|extra| {
                     let (name, action) = (extra.name.as_str(), extra.command.as_str());
                     let state = self.bundled_state(name);
-                    let detail = format!(":{action} · {}", extra.description);
+                    let detail = format!(":{action:<11}   {}", extra.description);
                     columns.row(
                         name,
                         "core extra",
@@ -278,6 +279,17 @@ impl Editor {
                 "Plugins: queued {} missing installations",
                 self.managed_plugins.queue_all(false)
             ),
+            ["path"] => self.managed_plugins.root().display().to_string(),
+            ["checks"] => format!(
+                "Plugin checks: {} · auto at startup or manual with Ctrl+R",
+                self.managed_plugins.check_mode()
+            ),
+            ["checks", mode @ ("auto" | "manual")] => {
+                match self.managed_plugins.set_manual_checks(*mode == "manual") {
+                    Ok(()) => format!("Plugin checks: {mode} · Ctrl+R always checks now"),
+                    Err(error) => error,
+                }
+            }
             ["check"] => format!(
                 "Plugins: checking {} repositories",
                 self.managed_plugins.check_all()
@@ -297,15 +309,21 @@ impl Editor {
     pub(super) fn plugin_lua_action(&mut self, action: Table) -> mlua::Result<()> {
         let operation: String = action.get("op")?;
         self.message = match operation.as_str() {
-            "add" => self
-                .managed_plugins
-                .add(Spec {
-                    name: action.get("name")?,
-                    repo: action.get("repo")?,
-                    branch: action.get("branch")?,
-                    entry: action.get("entry")?,
-                })
-                .unwrap_or_else(|error| error),
+            "add" => {
+                if let Some(picker) = &mut self.plugin_picker {
+                    self.catalog_only = false;
+                    picker.query = action.get("name")?;
+                    picker.selected = 0;
+                }
+                self.managed_plugins
+                    .add(Spec {
+                        name: action.get("name")?,
+                        repo: action.get("repo")?,
+                        branch: action.get("branch")?,
+                        entry: action.get("entry")?,
+                    })
+                    .unwrap_or_else(|error| error)
+            }
             "install" => self
                 .managed_plugins
                 .queue(&action.get::<String>("name")?, false)
@@ -358,6 +376,7 @@ impl Editor {
             .copied();
         if key.modifiers == KeyModifiers::CONTROL {
             match key.code {
+                KeyCode::Char('a') => self.command("plugins add"),
                 KeyCode::Char('u') => {
                     if let Some(name) = selected {
                         self.plugins_command(&format!("update {name}"));
@@ -495,6 +514,64 @@ mod tests {
     }
 
     #[test]
+    fn github_dialog_validates_paste_and_waits_for_explicit_trust() {
+        let project = Project::new();
+        let mut editor = project.editor("unchanged");
+        editor.command("plugins");
+        control(&mut editor, 'a');
+        assert!(editor.extensions.visible(), "{}", editor.message);
+        editor.pasted("https://example.com/not/github");
+        press(&mut editor, KeyCode::Enter);
+        assert!(editor.extensions.visible());
+        press(&mut editor, KeyCode::Esc);
+        assert_eq!(editor.managed_plugins.len(), 0);
+        editor.command("plugins add");
+        editor.pasted("https://github.com/example/My.Tools.git");
+        press(&mut editor, KeyCode::Enter);
+        let mut terminal = vt100::Parser::new(
+            NonZeroU16::new(24).unwrap(),
+            NonZeroU16::new(120).unwrap(),
+            0,
+        );
+        terminal.process(&frame(&mut editor));
+        let text = terminal.screen().contents();
+        assert!(
+            text.contains("my-tools") && text.contains("Trust this repository"),
+            "{text}"
+        );
+        assert!(!editor.managed_plugins.is_busy());
+        press(&mut editor, KeyCode::Esc);
+        assert!(editor.plugin_picker.is_some() && !editor.extensions.visible());
+        assert_eq!(editor.managed_plugins.len(), 0);
+        control(&mut editor, 'a');
+        editor.pasted("https://github.com/example/My.Tools/blob/main/plugins/notes.lua");
+        press(&mut editor, KeyCode::Enter);
+        press(&mut editor, KeyCode::Enter);
+        let file = std::fs::read(project.0.join("plugins/manifest.json")).unwrap();
+        let json: serde_json::Value = serde_json::from_slice(&file).unwrap();
+        let item = &json["plugins"]["notes"];
+        assert_eq!(item["repo"], "https://github.com/example/My.Tools.git");
+        assert_eq!(item["entry"], "plugins/notes.lua");
+        assert!(editor.managed_plugins.is_busy());
+        assert_eq!(editor.doc.lsp_text(), "unchanged");
+        // No poll: no worker, network request or code execution in this test.
+    }
+
+    #[test]
+    fn plugin_checks_persist_and_manual_checks_still_work() {
+        let project = Project::new();
+        let mut editor = project.editor("");
+        assert_eq!(editor.managed_plugins.check_mode(), "auto");
+        editor.command("plugins path");
+        assert!(editor.message.ends_with("/plugins"));
+        editor.command("plugins checks manual");
+        let mut other = project.editor("");
+        assert_eq!(other.managed_plugins.check_mode(), "manual");
+        other.command("plugins checks auto");
+        assert_eq!(project.editor("").managed_plugins.check_mode(), "auto");
+    }
+
+    #[test]
     fn bundled_plugins_popup_is_visible_owns_tab_and_restores_split_content_on_escape() {
         let project = Project::new();
         let text = (0..50)
@@ -515,6 +592,14 @@ mod tests {
 
         editor.command("plugins");
         let view = editor.plugin_view(90).unwrap();
+        let full = editor.plugin_view(100).unwrap();
+        for (row, item) in full.matches.iter().zip(CATALOG.iter()) {
+            assert_eq!(
+                row.find(item.description.as_str()),
+                full.matches[0].find(CATALOG[0].description.as_str())
+            );
+        }
+        assert!(full.matches[0].contains("Server catalog for LSP"));
         for field in ["core extra", ":"] {
             let position = view.matches[0].find(field).unwrap();
             assert!(view
@@ -714,12 +799,7 @@ mod tests {
     fn plugin_commands_report_usage_and_unknown_names_without_starting_work() {
         let project = Project::new();
         let mut editor = project.editor("untouched");
-        for command in [
-            "plugins unknown",
-            "plugins add",
-            "plugins install",
-            "plugins remove",
-        ] {
+        for command in ["plugins unknown", "plugins install", "plugins remove"] {
             editor.command(command);
             assert!(
                 editor.message.contains("Usage:"),

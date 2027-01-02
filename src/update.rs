@@ -146,6 +146,8 @@ fn cached_check(
         let mut file = NamedTempFile::new_in(dir)?;
         serde_json::to_writer(&mut file, &cache)?;
         file.persist(path)?;
+    }
+    if owns_check {
         // A concurrently forked child can briefly retain the descriptor.
         // Release the completed check explicitly before returning.
         lock.unlock()?;

@@ -137,14 +137,24 @@ impl Columns {
             row.push_str(&cell(group, self.group));
         }
         row.push_str("   ");
-        let span = if self.action >= 40 { 17 } else { 12 };
-        let detail = if detail.starts_with(':') && self.action < span + 3 + detail.width() {
-            detail
-                .split_once(" · ")
-                .map_or(detail, |(command, _)| command)
+        let span = if self.action >= 40 || detail.starts_with(':') {
+            17
         } else {
-            detail
+            12
         };
+        if detail.starts_with(':') && action.width() <= span && self.action >= span + 3 + 12 {
+            row.push_str(&cell(action, span));
+            row.push_str("   ");
+            let room = self.action - span - 3;
+            let detail = if room >= 21 {
+                detail
+            } else {
+                detail.split_whitespace().next().unwrap_or("")
+            };
+            row.push_str(&cell(detail, room));
+            row.truncate(row.trim_end().len());
+            return row;
+        }
         if !detail.is_empty() && action.width() <= span && self.action >= span + 3 + detail.width()
         {
             row.push_str(&cell(action, span));
@@ -203,7 +213,7 @@ pub enum PickerKind {
     Diagnostics,
     Hover,
     Mason,
-    Plugins,
+    Plugins(&'static str),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -541,7 +551,10 @@ impl Cache {
                     PickerKind::Diagnostics => "─ DIAGNOSTICS ",
                     PickerKind::Hover => "─ LSP HOVER ",
                     PickerKind::Mason => "─ MASON · LANGUAGE SERVERS ",
-                    PickerKind::Plugins => "─ PLUGINS ",
+                    PickerKind::Plugins(mode) => {
+                        custom = format!("─ PLUGINS · checks {mode} ");
+                        &custom
+                    }
                 };
                 // Terminal geometry is measured in cells, not UTF-8 bytes.
                 let filler = rect.width.saturating_sub(2 + UnicodeWidthStr::width(title));
@@ -586,8 +599,8 @@ impl Cache {
                         finder.total_matches, finder.scanned
                     ),
                     PickerKind::Hover => "  Rust language server · Esc close".to_string(),
-                    PickerKind::Plugins => format!(
-                        "  {}/{} · Space toggle · ? states · Enter open/install · Esc close",
+                    PickerKind::Plugins(_) => format!(
+                        "  {}/{} · Ctrl+A add · Space toggle · ? help · Ctrl+R check · Ctrl+U update · Esc close",
                         finder.total_matches, finder.scanned
                     ),
                     PickerKind::Mason => {
@@ -616,7 +629,7 @@ impl Cache {
                             PickerKind::Buffers => "  No open buffers".to_string(),
                             PickerKind::Hover => "  No hover information".to_string(),
                             PickerKind::Mason => "  No configured language servers".to_string(),
-                            PickerKind::Plugins => {
+                            PickerKind::Plugins(_) => {
                                 "  No matches · :plugins add NAME REPO".to_string()
                             }
                         }
@@ -652,9 +665,28 @@ impl Cache {
                 MoveTo(rect.x, rect.y + row as u16),
                 SetBackgroundColor(background),
                 SetForegroundColor(foreground),
-                Print(&line),
-                ResetColor
             )?;
+            let update = matches!(kind, PickerKind::Plugins(_))
+                && matches!(style, Style::Selected | Style::Normal);
+            if let Some((before, after)) = line.split_once(" → ").filter(|_| update) {
+                let end = after.find([' ', '│']).unwrap_or(after.len());
+                queue!(
+                    output,
+                    Print(before),
+                    SetForegroundColor(Color::Rgb {
+                        r: 255,
+                        g: 115,
+                        b: 115
+                    }),
+                    Print(" → "),
+                    Print(&after[..end]),
+                    SetForegroundColor(foreground),
+                    Print(&after[end..])
+                )?;
+            } else {
+                queue!(output, Print(&line))?;
+            }
+            queue!(output, ResetColor)?;
             *painted = Some((line, style));
         }
         Ok(())
@@ -694,6 +726,28 @@ mod tests {
         assert!(wide
             .row("短名", "Go", "installed", "system")
             .ends_with("system"));
+    }
+
+    #[test]
+    fn plugin_update_highlights_only_the_target() {
+        crossterm::style::force_color_output(true);
+        let view = FinderView {
+            query: String::new(),
+            matches: vec!["demo   git   v1.0.2 → v1.1.0".into()],
+            selected: 1,
+            total_matches: 1,
+            scanned: 1,
+        };
+        let rect = rect_for(120, 32).unwrap();
+        let mut cache = Cache::default();
+        cache.set_rect(Some(rect));
+        let mut rendered = Vec::new();
+        cache
+            .paint(&mut rendered, rect, &view, PickerKind::Plugins("manual"))
+            .unwrap();
+        let text = String::from_utf8(rendered).unwrap();
+        assert!(text.contains("checks manual") && text.contains("Ctrl+A add"));
+        assert!(text.contains("v1.0.2\x1b[38;2;255;115;115m → v1.1.0\x1b["));
     }
 
     #[test]

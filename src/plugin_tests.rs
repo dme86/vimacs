@@ -142,6 +142,9 @@ fn git_plugin_lifecycle_keeps_running_version_until_restart_and_reports_updates(
     let running_sha = editor.managed_plugins.installed()[0].sha.clone();
 
     project.publish(2);
+    editor.command("plugins checks manual");
+    editor.managed_plugins.check_on_start();
+    assert!(!editor.managed_plugins.is_busy());
     editor.command("plugins check");
     finish(&mut editor);
     assert_eq!(

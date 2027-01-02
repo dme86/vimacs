@@ -1209,7 +1209,7 @@ impl Editor {
             }
         }
         if !cfg!(test) {
-            self.managed_plugins.check_all();
+            self.managed_plugins.check_on_start();
             // User init.lua can opt into Mason's existing startup policy.
             let result = if self.lua.enabled("mason") {
                 MasonPlugin::new(self.lua.clone()).and_then(|plugin| self.mason.auto_queue(&plugin))

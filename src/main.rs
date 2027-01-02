@@ -2465,8 +2465,9 @@ impl Editor {
             ("terminal", "safe default top bottom left right float"),
             (
                 "plugins",
-                "catalog enable disable help add check install remove sync update",
+                "catalog enable disable help add check checks path install remove sync update",
             ),
+            ("plugins checks", "auto manual"),
             ("gitsigns", "on off toggle index head refresh next prev"),
             ("cursor", "blink interval timeout reset"),
             ("cursor blink", "on off terminal"),
@@ -3924,9 +3925,12 @@ impl Editor {
         // and sidebar have painted; only changed popup rows are output.
         if let Some(rect) = finder_rect {
             if let Some(finder) = plugin_view.as_ref() {
-                self.screen
-                    .finder
-                    .paint(output, rect, finder, PickerKind::Plugins)?;
+                self.screen.finder.paint(
+                    output,
+                    rect,
+                    finder,
+                    PickerKind::Plugins(self.managed_plugins.check_mode()),
+                )?;
             } else if let Some(finder) = mason_view.as_ref() {
                 self.screen
                     .finder

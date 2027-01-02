@@ -162,9 +162,14 @@ Only install trusted code. Git plugins execute in the editor with your account's
 
 ## Git plugin manager
 
-Open **`:plugins`** to search and manage external Vimacs Lua plugins. Git must
-be available on PATH. To add one, replace this example's placeholder URL with
-a repository you trust:
+Open **`:plugins`** and press **Ctrl+A**, or run **`:plugins add`**. Git must be available on PATH.
+
+1. Paste `owner/repo`, an HTTPS GitHub repository URL or a GitHub link to a Lua file such as `https://github.com/owner/repo/blob/main/plugins/notes.lua`.
+2. Review the repository, local name, branch and entry file. Select a row with the arrows and press Enter to edit it. A repository defaults to `main` and `plugin.lua`. For branches containing slashes, enter the repository first and edit the branch and file separately.
+3. Choose **Trust this repository and install** or cancel with Esc. Vimacs registers the source, fetches the commit in the background and checks the entry path and Lua syntax. Only a successful check promotes a revision. A failed registration can be retried with Enter or removed with `:plugins remove NAME`.
+4. Restart Vimacs to run the plugin. A syntax check cannot establish whether a plugin is safe. Plugins run with your account's permissions.
+
+For other Git hosts or a local checkout, specify the name and repository directly:
 
 ```text
 :plugins add notes https://example.com/you/vimacs-notes.git
@@ -183,17 +188,25 @@ restarting Vimacs**. They do not reload the running plugin.
 | Install missing registered plugins | **`:plugins sync`** or **Ctrl+S** |
 | Update one installed plugin | **`:plugins update NAME`** or **Ctrl+U** on its row |
 | Update all installed plugins | **`:plugins update`** |
+| Add from GitHub | **Ctrl+A** or **`:plugins add`** |
+| Show storage directory | **`:plugins path`** |
+| Show check mode | **`:plugins checks`** |
 | Check for plugin updates | **`:plugins check`** or **Ctrl+R** |
 | Remove a registration | **`:plugins remove NAME`** |
 
 Type to filter; arrows or Tab select a row, **Ctrl+L** clears the filter, and
-**Esc** closes the popup. Update availability appears as a badge and a
-notification. Vimacs also checks for plugin updates asynchronously at startup;
-checks do not install updates. `update` without a name checks all installed
+**Esc** closes the popup. The title shows the check mode. **`:plugins checks auto`** (default)
+runs one background check at each interactive startup. There is no periodic polling.
+**`:plugins checks manual`** skips startup checks. Ctrl+R works in either mode.
+The footer shows the update count. A red arrow and target version or commit identify
+each update in the list. Checks never install updates. `update` without a name checks all installed
 plugins and applies eligible updates. `sync` installs only missing
 plugins. Removal takes effect after restart and retains cached snapshots.
 
-Installed code is stored as immutable Git commit snapshots with a manifest:
+Run `:plugins path` to see the active storage directory. Its `manifest.json`
+records the check mode, sources, entry paths, versions and installed commits.
+Shared snapshots live under `packages/.repo-<repository hash>/<commit>/`.
+The storage directory defaults to the following locations.
 
 - macOS: `~/Library/Application Support/Vimacs/plugins`.
 - Linux: `${XDG_DATA_HOME:-~/.local/share}/vimacs/plugins`.
